@@ -55,7 +55,7 @@ class PhotoBooth:
             self.camera.create_preview_configuration(
                 main={
                     "size": (640, 480),
-                    "format": "RGB888"
+                    "format": "BGR888"
                 },
                 buffer_count=3
             )
