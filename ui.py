@@ -3,9 +3,12 @@ import tkinter as tk
 import threading
 import queue
 
-from PIL import Image, ImageTk
+from pathlib import Path
+from datetime import datetime
 
-from camera import take_photo
+from PIL import Image, ImageTk
+from picamera2 import Picamera2
+
 from s3_upload import upload_photo
 from qr_code import generate_qr_code
 
@@ -13,6 +16,9 @@ from qr_code import generate_qr_code
 BG = "#181827"
 PINK = "#e89ab0"
 WHITE = "#ffffff"
+
+PHOTO_DIR = Path(__file__).parent / "photos"
+PHOTO_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class PhotoBooth:
@@ -23,24 +29,72 @@ class PhotoBooth:
         self.root.attributes("-fullscreen", True)
         self.root.configure(bg=BG)
 
-        # Escape key can also close the application
         self.root.bind(
             "<Escape>",
-            lambda event: self.root.destroy()
+            lambda event: self.close()
         )
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
 
         self.photo_path = None
         self.photo_ref = None
         self.qr_ref = None
         self.qr_image = None
 
-        # Safely pass results from worker thread to Tkinter
+        self.preview_label = None
+        self.preview_enabled = True
+        self.capturing = False
+        self.closing = False
+
         self.results = queue.Queue()
-        self.root.after(100, self.check_results)
+
+        # Initialize camera once for both preview
+        # and high-resolution photo capture
+        self.camera = Picamera2()
+
+        self.preview_config = (
+            self.camera.create_preview_configuration(
+                main={
+                    "size": (640, 480),
+                    "format": "RGB888"
+                },
+                buffer_count=3
+            )
+        )
+
+        self.still_config = (
+            self.camera.create_still_configuration(
+                main={
+                    "size": (2592, 1944)
+                }
+            )
+        )
+
+        self.camera.configure(self.preview_config)
+        self.camera.start()
 
         self.show_home()
 
+        self.root.after(150, self.update_preview)
+        self.root.after(100, self.check_results)
+
+    def close(self):
+        if self.closing:
+            return
+
+        # Avoid closing camera mid-capture
+        if self.capturing:
+            return
+
+        self.closing = True
+        self.preview_enabled = False
+
+        self.camera.stop()
+        self.camera.close()
+        self.root.destroy()
+
     def clear_screen(self):
+        self.preview_label = None
+
         for widget in self.root.winfo_children():
             widget.destroy()
 
@@ -53,6 +107,7 @@ class PhotoBooth:
             width=800,
             height=480
         )
+
         page.pack(fill="both", expand=True)
         page.pack_propagate(False)
 
@@ -67,8 +122,7 @@ class PhotoBooth:
             bg=BG
         )
 
-    def make_button(self, parent, text, command,
-                    size=15):
+    def make_button(self, parent, text, command, size=15):
         return tk.Button(
             parent,
             text=text,
@@ -77,52 +131,97 @@ class PhotoBooth:
             bg=PINK,
             fg=BG,
             activebackground="#f4b6ca",
+            relief="flat",
             padx=10,
-            pady=5,
-            relief="flat"
+            pady=5
         )
 
     def add_exit(self, page):
         self.make_button(
             page,
             "EXIT",
-            self.root.destroy
+            self.close
         ).place(
             x=680, y=10,
             width=105, height=42
         )
 
+    # ----------------------------
+    # LIVE CAMERA PREVIEW
+    # ----------------------------
+
+    def update_preview(self):
+        if self.closing:
+            return
+
+        if (
+            self.preview_enabled
+            and not self.capturing
+            and self.preview_label is not None
+        ):
+            try:
+                frame = self.camera.capture_array("main")
+
+                image = Image.fromarray(frame)
+                image.thumbnail((480, 300))
+
+                self.photo_ref = ImageTk.PhotoImage(image)
+
+                self.preview_label.configure(
+                    image=self.photo_ref
+                )
+
+            except Exception as error:
+                print("Preview error:", error)
+
+        self.root.after(150, self.update_preview)
+
+    def add_live_preview(self, page):
+        self.preview_label = tk.Label(
+            page,
+            bg="#34344d"
+        )
+
+        self.preview_label.place(
+            x=160, y=68,
+            width=480, height=300
+        )
+
+    # ----------------------------
+    # HOME SCREEN
+    # ----------------------------
+
     def show_home(self):
+        self.preview_enabled = True
+        self.capturing = False
+
         page = self.make_page()
         self.add_exit(page)
 
         self.make_label(
             page,
             "MINI PHOTO BOOTH",
-            30
+            25
         ).place(
-            x=120, y=90,
-            width=560, height=70
+            x=175, y=8,
+            width=450, height=48
         )
+
+        self.add_live_preview(page)
 
         self.make_button(
             page,
             "TAKE PHOTO",
             lambda: self.countdown(3),
-            20
+            18
         ).place(
-            x=260, y=210,
-            width=280, height=75
+            x=270, y=390,
+            width=260, height=60
         )
 
-        self.make_label(
-            page,
-            "Tap to capture a memory!",
-            15
-        ).place(
-            x=170, y=325,
-            width=460, height=45
-        )
+    # ----------------------------
+    # COUNTDOWN WITH LIVE PREVIEW
+    # ----------------------------
 
     def countdown(self, number):
         if number <= 0:
@@ -131,23 +230,24 @@ class PhotoBooth:
 
         page = self.make_page()
         self.add_exit(page)
+        self.add_live_preview(page)
 
         self.make_label(
             page,
             "GET READY!",
-            28
+            23
         ).place(
-            x=200, y=65,
-            width=400, height=60
+            x=190, y=10,
+            width=420, height=48
         )
 
         self.make_label(
             page,
             str(number),
-            85
+            62
         ).place(
-            x=300, y=145,
-            width=200, height=170
+            x=330, y=375,
+            width=140, height=90
         )
 
         self.root.after(
@@ -155,7 +255,14 @@ class PhotoBooth:
             lambda: self.countdown(number - 1)
         )
 
+    # ----------------------------
+    # CAPTURE AND AWS UPLOAD
+    # ----------------------------
+
     def capture(self):
+        self.preview_enabled = False
+        self.capturing = True
+
         page = self.make_page()
         self.add_exit(page)
 
@@ -164,17 +271,17 @@ class PhotoBooth:
             "Taking your photo...",
             25
         ).place(
-            x=140, y=160,
-            width=520, height=70
+            x=135, y=155,
+            width=530, height=70
         )
 
         self.make_label(
             page,
-            "Uploading to AWS after capture",
-            14
+            "Uploading to AWS...",
+            17
         ).place(
-            x=120, y=245,
-            width=560, height=45
+            x=160, y=240,
+            width=480, height=55
         )
 
         threading.Thread(
@@ -184,13 +291,20 @@ class PhotoBooth:
 
     def capture_worker(self):
         try:
-            # Take the picture
-            path = take_photo()
+            filename = datetime.now().strftime(
+                "photo_%Y%m%d_%H%M%S_%f.jpg"
+            )
 
-            # Upload it to S3
+            path = PHOTO_DIR / filename
+
+            # Capture at full sensor resolution.
+            # Picamera2 returns to preview mode afterward.
+            self.camera.switch_mode_and_capture_file(
+                self.still_config,
+                str(path)
+            )
+
             download_url = upload_photo(path)
-
-            # Generate a QR code from its download URL
             qr_image = generate_qr_code(download_url)
 
             self.results.put(
@@ -203,9 +317,14 @@ class PhotoBooth:
             )
 
     def check_results(self):
+        if self.closing:
+            return
+
         try:
             while True:
                 result = self.results.get_nowait()
+
+                self.capturing = False
 
                 if result[0] == "success":
                     _, path, qr_image = result
@@ -219,7 +338,13 @@ class PhotoBooth:
 
         self.root.after(100, self.check_results)
 
+    # ----------------------------
+    # PHOTO AND QR CODE SCREEN
+    # ----------------------------
+
     def show_photo(self, path, qr_image):
+        self.preview_enabled = False
+
         self.photo_path = path
         self.qr_image = qr_image
 
@@ -235,7 +360,6 @@ class PhotoBooth:
             width=380, height=48
         )
 
-        # Photo preview on the LEFT
         with Image.open(path) as original:
             image = original.copy()
 
@@ -254,9 +378,7 @@ class PhotoBooth:
             height=image.height
         )
 
-        # QR code on the RIGHT
         qr_small = qr_image.copy()
-
         qr_small.thumbnail(
             (340, 340),
             Image.Resampling.NEAREST
@@ -340,7 +462,13 @@ class PhotoBooth:
             height=qr_large.height
         )
 
+    # ----------------------------
+    # ERROR SCREEN
+    # ----------------------------
+
     def show_error(self, message):
+        self.preview_enabled = False
+
         page = self.make_page()
         self.add_exit(page)
 
