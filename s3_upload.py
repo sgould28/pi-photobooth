@@ -9,7 +9,10 @@ REGION = "us-east-2"
 s3 = boto3.client(
     "s3",
     region_name=REGION,
-    config=Config(signature_version="s3v4")
+    config=Config(
+        signature_version="s3v4",
+        s3={"addressing_style": "virtual"}
+    )
 )
 
 
@@ -23,26 +26,21 @@ def upload_photo(photo_path):
 
     object_key = f"photos/{photo_path.name}"
 
-    # Upload the full-quality JPEG
     s3.upload_file(
         str(photo_path),
         BUCKET_NAME,
         object_key,
-        ExtraArgs={
-            "ContentType": "image/jpeg"
-        }
+        ExtraArgs={"ContentType": "image/jpeg"}
     )
 
-    # Create a private download link valid for 24 hours
     download_url = s3.generate_presigned_url(
-        "get_object",
+        ClientMethod="get_object",
         Params={
             "Bucket": BUCKET_NAME,
-            "Key": object_key,
-            "ResponseContentDisposition":
-                f'attachment; filename="{photo_path.name}"'
+            "Key": object_key
         },
-        ExpiresIn=86400
+        ExpiresIn=3600,
+        HttpMethod="GET"
     )
 
     return download_url
