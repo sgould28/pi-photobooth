@@ -60,7 +60,7 @@ class PhotoBooth:
 
         self.camera = Picamera2()
 
-        # BGR888 fixes the blue/red color issue
+        # BGR888 fixes blue/red colors in Pillow preview
         self.preview_config = (
             self.camera.create_preview_configuration(
                 main={
@@ -93,10 +93,7 @@ class PhotoBooth:
     # ---------------------------------
 
     def close(self):
-        if self.closing:
-            return
-
-        if self.capturing:
+        if self.closing or self.capturing:
             return
 
         self.closing = True
@@ -104,7 +101,6 @@ class PhotoBooth:
 
         self.camera.stop()
         self.camera.close()
-
         self.root.destroy()
 
     # ---------------------------------
@@ -185,8 +181,7 @@ class PhotoBooth:
 
                 image = Image.fromarray(frame)
 
-                # Mirror the camera preview horizontally
-                # so it behaves like a selfie camera.
+                # Mirror the live preview horizontally
                 image = ImageOps.mirror(image)
 
                 image.thumbnail((480, 300))
@@ -252,7 +247,7 @@ class PhotoBooth:
         )
 
     # ---------------------------------
-    # COUNTDOWN
+    # COUNTDOWN WITH LIVE PREVIEW
     # ---------------------------------
 
     def countdown(self, number):
@@ -337,16 +332,27 @@ class PhotoBooth:
 
             path = PHOTO_DIR / filename
 
-            # Capture photo at full resolution
+            # Take the picture at full resolution
             self.camera.switch_mode_and_capture_file(
                 self.still_config,
                 str(path)
             )
 
-            # Upload photograph to AWS S3
+            # MIRROR THE SAVED PHOTO
+            # This makes the final picture match
+            # what people saw in the live preview.
+            with Image.open(path) as original:
+                mirrored = ImageOps.mirror(original)
+                mirrored.save(
+                    path,
+                    format="JPEG",
+                    quality=95
+                )
+
+            # Upload the mirrored photo to AWS S3
             download_url = upload_photo(path)
 
-            # Generate QR code with AWS download link
+            # Generate a QR code for the AWS photo
             qr_image = generate_qr_code(download_url)
 
             self.results.put(
@@ -404,6 +410,7 @@ class PhotoBooth:
             height=48
         )
 
+        # Display mirrored photo on the left
         with Image.open(path) as original:
             image = original.copy()
 
@@ -422,7 +429,7 @@ class PhotoBooth:
             height=image.height
         )
 
-        # QR code on the right
+        # Display QR code on the right
         qr_small = qr_image.copy()
 
         qr_small.thumbnail(
