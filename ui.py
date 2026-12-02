@@ -6,12 +6,16 @@ import queue
 from pathlib import Path
 from datetime import datetime
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageTk, ImageOps
 from picamera2 import Picamera2
 
 from s3_upload import upload_photo
 from qr_code import generate_qr_code
 
+
+# ---------------------------------
+# SETTINGS
+# ---------------------------------
 
 BG = "#181827"
 PINK = "#e89ab0"
@@ -25,10 +29,13 @@ class PhotoBooth:
     def __init__(self, root):
         self.root = root
         self.root.title("Mini Photo Booth")
+
+        # Waveshare 5-inch touchscreen
         self.root.geometry("800x480")
         self.root.attributes("-fullscreen", True)
         self.root.configure(bg=BG)
 
+        # Exit with Escape or the EXIT button
         self.root.bind(
             "<Escape>",
             lambda event: self.close()
@@ -47,10 +54,13 @@ class PhotoBooth:
 
         self.results = queue.Queue()
 
-        # Initialize camera once for both preview
-        # and high-resolution photo capture
+        # ---------------------------------
+        # CAMERA CONFIGURATION
+        # ---------------------------------
+
         self.camera = Picamera2()
 
+        # BGR888 fixes the blue/red color issue
         self.preview_config = (
             self.camera.create_preview_configuration(
                 main={
@@ -61,6 +71,7 @@ class PhotoBooth:
             )
         )
 
+        # Full-resolution camera capture
         self.still_config = (
             self.camera.create_still_configuration(
                 main={
@@ -77,11 +88,14 @@ class PhotoBooth:
         self.root.after(150, self.update_preview)
         self.root.after(100, self.check_results)
 
+    # ---------------------------------
+    # CLOSE APPLICATION
+    # ---------------------------------
+
     def close(self):
         if self.closing:
             return
 
-        # Avoid closing camera mid-capture
         if self.capturing:
             return
 
@@ -90,7 +104,12 @@ class PhotoBooth:
 
         self.camera.stop()
         self.camera.close()
+
         self.root.destroy()
+
+    # ---------------------------------
+    # INTERFACE HELPERS
+    # ---------------------------------
 
     def clear_screen(self):
         self.preview_label = None
@@ -131,9 +150,9 @@ class PhotoBooth:
             bg=PINK,
             fg=BG,
             activebackground="#f4b6ca",
-            relief="flat",
             padx=10,
-            pady=5
+            pady=5,
+            relief="flat"
         )
 
     def add_exit(self, page):
@@ -142,13 +161,15 @@ class PhotoBooth:
             "EXIT",
             self.close
         ).place(
-            x=680, y=10,
-            width=105, height=42
+            x=680,
+            y=10,
+            width=105,
+            height=42
         )
 
-    # ----------------------------
+    # ---------------------------------
     # LIVE CAMERA PREVIEW
-    # ----------------------------
+    # ---------------------------------
 
     def update_preview(self):
         if self.closing:
@@ -163,6 +184,11 @@ class PhotoBooth:
                 frame = self.camera.capture_array("main")
 
                 image = Image.fromarray(frame)
+
+                # Mirror the camera preview horizontally
+                # so it behaves like a selfie camera.
+                image = ImageOps.mirror(image)
+
                 image.thumbnail((480, 300))
 
                 self.photo_ref = ImageTk.PhotoImage(image)
@@ -183,13 +209,15 @@ class PhotoBooth:
         )
 
         self.preview_label.place(
-            x=160, y=68,
-            width=480, height=300
+            x=160,
+            y=68,
+            width=480,
+            height=300
         )
 
-    # ----------------------------
+    # ---------------------------------
     # HOME SCREEN
-    # ----------------------------
+    # ---------------------------------
 
     def show_home(self):
         self.preview_enabled = True
@@ -203,8 +231,10 @@ class PhotoBooth:
             "MINI PHOTO BOOTH",
             25
         ).place(
-            x=175, y=8,
-            width=450, height=48
+            x=175,
+            y=8,
+            width=450,
+            height=48
         )
 
         self.add_live_preview(page)
@@ -215,13 +245,15 @@ class PhotoBooth:
             lambda: self.countdown(3),
             18
         ).place(
-            x=270, y=390,
-            width=260, height=60
+            x=270,
+            y=390,
+            width=260,
+            height=60
         )
 
-    # ----------------------------
-    # COUNTDOWN WITH LIVE PREVIEW
-    # ----------------------------
+    # ---------------------------------
+    # COUNTDOWN
+    # ---------------------------------
 
     def countdown(self, number):
         if number <= 0:
@@ -237,8 +269,10 @@ class PhotoBooth:
             "GET READY!",
             23
         ).place(
-            x=190, y=10,
-            width=420, height=48
+            x=190,
+            y=10,
+            width=420,
+            height=48
         )
 
         self.make_label(
@@ -246,8 +280,10 @@ class PhotoBooth:
             str(number),
             62
         ).place(
-            x=330, y=375,
-            width=140, height=90
+            x=330,
+            y=375,
+            width=140,
+            height=90
         )
 
         self.root.after(
@@ -255,9 +291,9 @@ class PhotoBooth:
             lambda: self.countdown(number - 1)
         )
 
-    # ----------------------------
-    # CAPTURE AND AWS UPLOAD
-    # ----------------------------
+    # ---------------------------------
+    # CAPTURE PHOTO AND UPLOAD TO AWS
+    # ---------------------------------
 
     def capture(self):
         self.preview_enabled = False
@@ -271,8 +307,10 @@ class PhotoBooth:
             "Taking your photo...",
             25
         ).place(
-            x=135, y=155,
-            width=530, height=70
+            x=135,
+            y=155,
+            width=530,
+            height=70
         )
 
         self.make_label(
@@ -280,8 +318,10 @@ class PhotoBooth:
             "Uploading to AWS...",
             17
         ).place(
-            x=160, y=240,
-            width=480, height=55
+            x=160,
+            y=240,
+            width=480,
+            height=55
         )
 
         threading.Thread(
@@ -297,14 +337,16 @@ class PhotoBooth:
 
             path = PHOTO_DIR / filename
 
-            # Capture at full sensor resolution.
-            # Picamera2 returns to preview mode afterward.
+            # Capture photo at full resolution
             self.camera.switch_mode_and_capture_file(
                 self.still_config,
                 str(path)
             )
 
+            # Upload photograph to AWS S3
             download_url = upload_photo(path)
+
+            # Generate QR code with AWS download link
             qr_image = generate_qr_code(download_url)
 
             self.results.put(
@@ -338,9 +380,9 @@ class PhotoBooth:
 
         self.root.after(100, self.check_results)
 
-    # ----------------------------
+    # ---------------------------------
     # PHOTO AND QR CODE SCREEN
-    # ----------------------------
+    # ---------------------------------
 
     def show_photo(self, path, qr_image):
         self.preview_enabled = False
@@ -356,8 +398,10 @@ class PhotoBooth:
             "YOUR PHOTO!",
             25
         ).place(
-            x=210, y=8,
-            width=380, height=48
+            x=210,
+            y=8,
+            width=380,
+            height=48
         )
 
         with Image.open(path) as original:
@@ -378,7 +422,9 @@ class PhotoBooth:
             height=image.height
         )
 
+        # QR code on the right
         qr_small = qr_image.copy()
+
         qr_small.thumbnail(
             (340, 340),
             Image.Resampling.NEAREST
@@ -402,8 +448,10 @@ class PhotoBooth:
             "TAKE ANOTHER",
             self.show_home
         ).place(
-            x=190, y=415,
-            width=220, height=52
+            x=190,
+            y=415,
+            width=220,
+            height=52
         )
 
         self.make_button(
@@ -411,9 +459,15 @@ class PhotoBooth:
             "ENLARGE QR",
             self.show_large_qr
         ).place(
-            x=455, y=415,
-            width=195, height=52
+            x=455,
+            y=415,
+            width=195,
+            height=52
         )
+
+    # ---------------------------------
+    # ENLARGED QR CODE SCREEN
+    # ---------------------------------
 
     def show_large_qr(self):
         if self.qr_image is None:
@@ -430,8 +484,10 @@ class PhotoBooth:
                 self.qr_image
             )
         ).place(
-            x=15, y=10,
-            width=105, height=42
+            x=15,
+            y=10,
+            width=105,
+            height=42
         )
 
         self.make_label(
@@ -439,11 +495,14 @@ class PhotoBooth:
             "SCAN TO DOWNLOAD",
             20
         ).place(
-            x=200, y=5,
-            width=400, height=45
+            x=200,
+            y=5,
+            width=400,
+            height=45
         )
 
         qr_large = self.qr_image.copy()
+
         qr_large.thumbnail(
             (395, 395),
             Image.Resampling.NEAREST
@@ -462,9 +521,9 @@ class PhotoBooth:
             height=qr_large.height
         )
 
-    # ----------------------------
+    # ---------------------------------
     # ERROR SCREEN
-    # ----------------------------
+    # ---------------------------------
 
     def show_error(self, message):
         self.preview_enabled = False
@@ -477,8 +536,10 @@ class PhotoBooth:
             "Something Went Wrong",
             25
         ).place(
-            x=150, y=55,
-            width=500, height=65
+            x=150,
+            y=55,
+            width=500,
+            height=65
         )
 
         tk.Label(
@@ -490,8 +551,10 @@ class PhotoBooth:
             wraplength=650,
             justify="center"
         ).place(
-            x=75, y=145,
-            width=650, height=170
+            x=75,
+            y=145,
+            width=650,
+            height=170
         )
 
         self.make_button(
@@ -499,6 +562,8 @@ class PhotoBooth:
             "BACK",
             self.show_home
         ).place(
-            x=300, y=370,
-            width=200, height=55
+            x=300,
+            y=370,
+            width=200,
+            height=55
         )
